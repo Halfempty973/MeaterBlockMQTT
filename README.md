@@ -3,6 +3,28 @@ I wanted to get the block info into Home Assistant.  Easiest way to to take the 
 
 This project works but is still in it's infancy, so your milage may vary. 
 
+## Four probes (this fork)
+
+This fork decodes **all four probes of a MEATER Block** into stable topics
+`meater/probe/1/...` … `meater/probe/4/...`. Probe numbers come from the Block's
+own MAC -> probe-id mapping (`blockInfo.block_mac`), with the firmware version
+string only as fallback. Batteries are taken from `batteryInfo[1..4]`
+(index 0 is the Block itself), with the probe's own battery field as fallback.
+Temperatures default to **°C** (`SCALE = C`); set `SCALE = F` for Fahrenheit.
+
+Home Assistant sensors for all four probes are in `hass/configuration.yaml`.
+
+Without hardware you can check the decoder and the packet format with:
+
+```
+python3 tests/test_decode.py
+python3 tools/fake_block.py --send --repeat
+```
+
+The second command feeds a synthetic four-probe packet to a locally running
+reader (UDP 7878). It does not replace a real Block: capture a real packet with
+`tcpdump -A -s0 udp port 7878` if the mapping needs adjusting.
+
 
 ## Usage
 requires python3-protobuf, python3-paho-mqtt, protobuf-compiler

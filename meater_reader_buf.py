@@ -2,7 +2,6 @@
 from socket import *
 import select
 import paho.mqtt.client as mqtt
-import math
 from string import Template
 import time
 import ast
@@ -10,6 +9,7 @@ from configparser import ConfigParser
 import sys,os
 
 import protobuf.meater_block_v2_pb2
+from meater_decode import NUMBER_OF_PROBES, decode_probes
 
 sys.path.append(os.getcwd())
 
@@ -60,70 +60,9 @@ if (not BLOCK_TIMEOUT):
 if (not BLOCK_UDP_PORT):    
     BLOCK_UDP_PORT = config.getint('block', 'BLOCK_UDP_PORT',fallback=7878)
 if (not SCALE):
-    SCALE = config.get('block', 'SCALE', fallback='F')
+    SCALE = config.get('block', 'SCALE', fallback='C')
 if (not MEAT_TABLE_FILE):
     MEAT_TABLE_FILE = config.get('block', 'MEAT_TABLE_FILE', fallback="meat_table.txt")
-
-def probe_data(probe,battery):
-    probeArr = {}
-
-    print(battery.battery)
-
-    probeArr["batt"] =  int(battery.battery)
-  #  probeArr["sig"] = probe.ble_signal
-   
-
-    if  hasattr(probe.part3,'cook_stage') :
-        
-        cook_stage = probe.part3.cook_stage
-    else :
-        cook_stage = 0
-    
-    probeArr["cooking"] = "0" + str(cook_stage)
-    probeArr["m_temp"] = math.floor(toScale(probe.current_temps.m_temp_raw))  
-    probeArr["a_temp"] = math.floor(toScale(probe.current_temps.a_temp_raw))
-    probeArr["est_time_rem"] = timeRemInMin(probe.current_temps.est_time_rem_raw)
-    probeArr["targ_temp"] = 0
-    probeArr["cook_name"] = ""
-    probeArr["meat_type"] = ""
-
-    if(cook_stage != 0):
-        probeArr["targ_temp"] = math.floor(toScale(probe.part3.targ_temp_raw))
-        probeArr["meat_type"] = probe.part3.meat_type_int
-        
-        if (len(probe.part3.cook_name) > 0):
-            probeArr["cook_name"] = probe.part3.cook_name
-        else:
-            if probeArr["meat_type"] in dictionary.keys():
-                probeArr["cook_name"] = dictionary[probeArr["meat_type"]]
-            else:
-                probeArr["cook_name"] = probeArr["meat_type"]                
-
-    return probeArr
-    
-
-def toCelsius(value):
-    return (float(value))/64.0
-
-
-def toFahrenheit(value):
-    return ((toCelsius(value)*9)/5)+32.0
-
-
-def toScale(value):
-    global SCALE
-
-    if SCALE == 'F':
-        return toFahrenheit(value)
-    else:
-        return toCelsius(value)
-
-
-def timeRemInMin(value):
-    
-    timeRem = math.ceil(value / (2*60))
-    return timeRem
-
 
 def on_publish(client, userdata, mid):
     return True
@@ -151,9 +90,9 @@ def sendBlockOff(blockStatus):
         mqttc.publish(topicBlockStatus, "off", qos=0, retain=True)
 
         if(MQTT_ZERO_OUT):
-            id = 1
-            mqttc.publish(topicMeat.substitute(id=id), "0", qos=0, retain=True)
-            mqttc.publish(topicAmbient.substitute(id=id), "0", qos=0, retain=True)
+            for id in range(1, NUMBER_OF_PROBES + 1):
+                mqttc.publish(topicMeat.substitute(id=id), "0", qos=0, retain=True)
+                mqttc.publish(topicAmbient.substitute(id=id), "0", qos=0, retain=True)
         print("Meater Link Off")
 
     return 0
@@ -197,38 +136,23 @@ def processPacket(packet):
     blockStatus = sendBlockOn()
     lastReceive = time.time()
 
-    probes = {}
+    part3 = meater_link.linkData.part3
 
-    block_power = meater_link.linkData.part3.blockInfo.power
+    if part3.HasField("blockInfo") and part3.blockInfo.HasField("power"):
+        mqttc.publish(topicBlockPower, str(part3.blockInfo.power), qos=0, retain=True)
 
-    versions = [] 
-    versions = meater_link.linkData.part3.versions
+    # One topic set per probe.  The number comes from the Block's own probe map
+    # (MAC -> 1..4), with the firmware version string only as a fallback.
+    probes = decode_probes(part3, SCALE, dictionary)
 
-    batteries = []
-    batteries = meater_link.linkData.part3.batteryInfo
-
-    mqttc.publish(topicBlockPower, str(block_power), qos=0, retain=True)
-
-
-    
-
-    probe_num = int(versions[1].split('_')[1]) 
-    pos = 1
-
-    for probe in meater_link.linkData.part3.probe:
-         
-       #  if (probe.connected):
-         probes[probe_num] = probe_data(probe, batteries[pos])
-         probe_num = probe_num + 1
-         pos = pos + 1
-
-    for id in probes:
+    for id in sorted(probes):
         probe = probes[id]
 
-        print("publish")
+        print(f"publish probe {id}")
         print(probe)
         mqttc.publish(topicCook.substitute(id=id), probe["cooking"], qos=0, retain=True)
-        mqttc.publish(topicBattery.substitute(id=id), probe["batt"], qos=0, retain=True)
+        if probe["batt"] is not None:
+            mqttc.publish(topicBattery.substitute(id=id), probe["batt"], qos=0, retain=True)
         mqttc.publish(topicCookName.substitute(id=id), probe["cook_name"], qos=0, retain=True)
         mqttc.publish(topicMeatType.substitute(id=id), probe["meat_type"], qos=0, retain=True)
         mqttc.publish(topicTargetTemp.substitute(id=id), probe["targ_temp"], qos=0, retain=True)
