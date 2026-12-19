@@ -12,7 +12,11 @@ from __future__ import annotations
 
 import argparse
 import socket
+import sys
 import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from protobuf import meater_block_v2_pb2 as pb
 

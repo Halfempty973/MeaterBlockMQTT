@@ -4,14 +4,17 @@
 from __future__ import annotations
 
 import ast
+import sys
 from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 
 from protobuf import meater_block_v2_pb2 as pb
 
 from meater_decode import decode_probes
 from tools.fake_block import build_packet
 
-ROOT = Path(__file__).resolve().parents[1]
 MEAT_TABLE = ast.literal_eval((ROOT / "meat_table.txt").read_text())
 
 
